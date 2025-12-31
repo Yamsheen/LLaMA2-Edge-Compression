@@ -1,0 +1,543 @@
+\documentclass[aspectratio=169]{beamer}
+
+% Theme
+\usetheme{Madrid}
+\usecolortheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+
+% Packages
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{tikz}
+\usepackage{listings}
+\usetikzlibrary{shapes,arrows,positioning}
+
+% Code style
+\lstset{
+    basicstyle=\ttfamily\scriptsize,
+    breaklines=true,
+    frame=single,
+    backgroundcolor=\color{gray!10},
+}
+
+% Colors
+\definecolor{prunecolor}{RGB}{52, 152, 219}
+\definecolor{smoothcolor}{RGB}{46, 204, 113}
+\definecolor{quantcolor}{RGB}{231, 76, 60}
+
+% Title
+\title[LLM Compression]{LLaMA-2-7B Compression for Edge Deployment}
+\subtitle{Structured Pruning, SmoothQuant \& Mixed-Precision Quantization}
+\author{Student Name}
+\institute{MS-AI Program, LUMS}
+\date{\today}
+
+\begin{document}
+
+% ============================================================================
+% TITLE SLIDE
+% ============================================================================
+\begin{frame}
+\titlepage
+\end{frame}
+
+% ============================================================================
+% OUTLINE
+% ============================================================================
+\begin{frame}{Outline}
+\tableofcontents
+\end{frame}
+
+% ============================================================================
+% SECTION 1: INTRODUCTION
+% ============================================================================
+\section{Introduction}
+
+\begin{frame}{Problem Statement}
+\begin{columns}
+\column{0.5\textwidth}
+\textbf{Challenge:} Deploy LLMs on Edge Devices
+
+\vspace{0.5cm}
+\begin{tabular}{lr}
+\toprule
+\textbf{Device} & \textbf{RAM} \\
+\midrule
+Raspberry Pi 4 & 4 GB \\
+Mobile Phone & 6-8 GB \\
+LLaMA-2-7B & \textcolor{red}{13.5 GB} \\
+\bottomrule
+\end{tabular}
+
+\vspace{0.5cm}
+\textcolor{red}{\textbf{Problem:}} Model doesn't fit!
+
+\column{0.5\textwidth}
+\textbf{Why Edge Deployment?}
+\begin{itemize}
+    \item \textbf{Privacy}: Data stays on device
+    \item \textbf{Latency}: No network delays
+    \item \textbf{Cost}: No cloud infrastructure
+    \item \textbf{Offline}: Works without internet
+\end{itemize}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Solution Overview}
+\begin{center}
+\begin{tikzpicture}[node distance=1.2cm,
+    block/.style={rectangle, draw, fill=blue!20, text width=4.5cm, text centered, rounded corners, minimum height=0.8cm, font=\small},
+    arrow/.style={thick,->,>=stealth}]
+    
+    \node [block, fill=gray!30] (orig) {Original LLaMA-2-7B \\ \textbf{13.50 GB}};
+    \node [block, fill=prunecolor!30, below of=orig] (prune) {Structured Pruning \\ \textbf{-13.4\% params}};
+    \node [block, fill=smoothcolor!30, below of=prune] (smooth) {SmoothQuant \\ \textbf{Enable quantization}};
+    \node [block, fill=quantcolor!30, below of=smooth] (quant) {Q4\_K\_M Quantization \\ \textbf{-75.6\% size}};
+    \node [block, fill=green!30, below of=quant] (final) {Final Model \\ \textbf{3.29 GB} $\checkmark$};
+    
+    \draw [arrow] (orig) -- (prune);
+    \draw [arrow] (prune) -- (smooth);
+    \draw [arrow] (smooth) -- (quant);
+    \draw [arrow] (quant) -- (final);
+\end{tikzpicture}
+\end{center}
+\end{frame}
+
+% ============================================================================
+% SECTION 2: STRUCTURED PRUNING
+% ============================================================================
+\section{Structured Pruning}
+
+\begin{frame}{What is Structured Pruning?}
+\begin{columns}
+\column{0.5\textwidth}
+\textbf{Unstructured Pruning:}
+\begin{itemize}
+    \item Zeros individual weights
+    \item Creates sparse matrices
+    \item Needs special hardware
+    \item \textcolor{red}{Not suitable for Pi}
+\end{itemize}
+
+\column{0.5\textwidth}
+\textbf{Structured Pruning:}
+\begin{itemize}
+    \item Removes entire neurons
+    \item Creates smaller dense matrices
+    \item Works on standard hardware
+    \item \textcolor{green}{Perfect for Pi} $\checkmark$
+\end{itemize}
+\end{columns}
+
+\vspace{0.5cm}
+\begin{center}
+\textbf{Target:} Feed-Forward Network (FFN) — 67\% of parameters
+\end{center}
+\end{frame}
+
+\begin{frame}{Pruning Approach}
+\textbf{Activation-Based Importance Scoring:}
+
+\begin{enumerate}
+    \item Run calibration data (WikiText-2, 128 samples)
+    \item Measure neuron activation magnitudes
+    \item Rank neurons by importance
+    \item Keep top 80\%, remove bottom 20\%
+\end{enumerate}
+
+\vspace{0.3cm}
+\textbf{Importance Score:}
+\begin{equation*}
+    I_j = \frac{1}{N} \sum_{i=1}^{N} |a_j^{(i)}|
+\end{equation*}
+
+\vspace{0.3cm}
+\textbf{Result:} FFN size: 11,008 $\rightarrow$ 8,704 neurons per layer
+\end{frame}
+
+\begin{frame}{Pruning Results}
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+\textbf{Metric} & \textbf{Before} & \textbf{After} \\
+\midrule
+FFN Intermediate Size & 11,008 & 8,704 \\
+Total Parameters & 6.74B & 5.83B \\
+Model Size (FP16) & 13.50 GB & 10.86 GB \\
+Perplexity & 8.47 & 11.40 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\vspace{0.5cm}
+\begin{itemize}
+    \item \textbf{Parameter Reduction:} 13.4\%
+    \item \textbf{Perplexity Increase:} 34.5\% (acceptable without fine-tuning)
+    \item \textbf{Quality:} Coherent text generation preserved $\checkmark$
+\end{itemize}
+\end{frame}
+
+% ============================================================================
+% SECTION 3: SMOOTHQUANT
+% ============================================================================
+\section{SmoothQuant}
+
+\begin{frame}{The Outlier Problem}
+\textbf{LLMs have activation outliers:}
+
+\begin{center}
+\begin{tikzpicture}
+    \draw[->] (0,0) -- (8,0) node[right] {Channel};
+    \draw[->] (0,0) -- (0,3) node[above] {Activation};
+    
+    \fill[blue!50] (1,0.3) rectangle (1.3,0.5);
+    \fill[blue!50] (2,0.3) rectangle (2.3,0.4);
+    \fill[blue!50] (3,0.3) rectangle (3.3,0.6);
+    \fill[red!70] (4,0.3) rectangle (4.3,2.5);
+    \fill[blue!50] (5,0.3) rectangle (5.3,0.4);
+    \fill[blue!50] (6,0.3) rectangle (6.3,0.5);
+    
+    \node[red] at (4.15,2.8) {\small Outlier!};
+    \node at (4,-0.3) {\small 100$\times$};
+\end{tikzpicture}
+\end{center}
+
+\textbf{Problem:} Quantization must either:
+\begin{itemize}
+    \item Clip outliers $\rightarrow$ Lose important information
+    \item Use wide range $\rightarrow$ Lose precision for normal values
+\end{itemize}
+\end{frame}
+
+\begin{frame}{SmoothQuant Solution}
+\textbf{Key Idea:} Smooth outliers before quantization
+
+\begin{equation*}
+    Y = XW = \underbrace{(X \cdot s^{-1})}_{\text{Smoother } X} \cdot \underbrace{(s \cdot W)}_{\text{Adjusted } W}
+\end{equation*}
+
+\vspace{0.3cm}
+\textbf{Smoothing Factor:}
+\begin{equation*}
+    s_j = \frac{\max(|X_j|)^\alpha}{\max(|W_j|)^{1-\alpha}}, \quad \alpha = 0.5
+\end{equation*}
+
+\vspace{0.3cm}
+\textbf{Effect:}
+\begin{itemize}
+    \item Channels with large activations get divided by larger $s$
+    \item Corresponding weights get multiplied by $s$
+    \item Result: Smoother distribution, same output!
+\end{itemize}
+\end{frame}
+
+\begin{frame}{SmoothQuant Implementation}
+\textbf{Critical:} Scale BOTH LayerNorm AND Linear weights
+
+\begin{columns}
+\column{0.5\textwidth}
+\textcolor{red}{\textbf{Wrong (Broken):}}
+\begin{align*}
+Y &= X \cdot (s \cdot W) \\
+  &= s \cdot (X \cdot W) \\
+  &\neq XW \quad \text{\textcolor{red}{Output changed!}}
+\end{align*}
+
+\column{0.5\textwidth}
+\textcolor{green}{\textbf{Correct (Fixed):}}
+\begin{align*}
+Y &= (X / s) \cdot (s \cdot W) \\
+  &= X \cdot W \\
+  &= XW \quad \text{\textcolor{green}{Output preserved!}}
+\end{align*}
+\end{columns}
+
+\vspace{0.5cm}
+\begin{lstlisting}[language=Python]
+# Scale LayerNorm by s^-1
+layer.input_layernorm.weight /= s
+
+# Scale Linear by s  
+layer.q_proj.weight *= s.unsqueeze(0)
+\end{lstlisting}
+\end{frame}
+
+% ============================================================================
+% SECTION 4: QUANTIZATION
+% ============================================================================
+\section{Quantization}
+
+\begin{frame}{Post-Training Quantization}
+\textbf{Reduce precision:} FP16 (16 bits) $\rightarrow$ INT4 (4 bits)
+
+\vspace{0.3cm}
+\textbf{Quantization Formula:}
+\begin{equation*}
+    W_q = \text{round}\left(\frac{W}{\text{scale}}\right), \quad \text{scale} = \frac{\max(|W|)}{2^{b-1} - 1}
+\end{equation*}
+
+\vspace{0.3cm}
+\begin{center}
+\begin{tabular}{lrrl}
+\toprule
+\textbf{Format} & \textbf{Bits} & \textbf{Size} & \textbf{Use Case} \\
+\midrule
+Q8\_0 & 8 & 5.77 GB & High quality \\
+Q4\_K\_M & 4-6 & 3.29 GB & \textbf{Best tradeoff} $\checkmark$ \\
+Q4\_0 & 4 & 3.09 GB & Smallest size \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{frame}
+
+\begin{frame}{Mixed-Precision: Q4\_K\_M}
+\textbf{Not all layers are equally sensitive!}
+
+\vspace{0.3cm}
+\begin{columns}
+\column{0.5\textwidth}
+\textbf{Sensitive Layers (Q6\_K):}
+\begin{itemize}
+    \item Attention V projection
+    \item FFN down projection
+    \item Layers 0, 1, 2, 3, 27-31
+\end{itemize}
+
+\column{0.5\textwidth}
+\textbf{Robust Layers (Q4\_K):}
+\begin{itemize}
+    \item Other attention projections
+    \item FFN gate, up projections
+    \item Middle layers
+\end{itemize}
+\end{columns}
+
+\vspace{0.5cm}
+\begin{center}
+\textbf{Result:} Better quality than Q4\_0, only 0.2 GB larger
+\end{center}
+\end{frame}
+
+% ============================================================================
+% SECTION 5: RESULTS
+% ============================================================================
+\section{Results}
+
+\begin{frame}{Compression Results}
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Model} & \textbf{Size} & \textbf{Compression} & \textbf{Fits Pi?} \\
+\midrule
+Original LLaMA-2-7B & 13.50 GB & 0\% & \textcolor{red}{No} \\
+\midrule
+Pruned F16 & 10.86 GB & 19.6\% & \textcolor{red}{No} \\
+Pruned Q8\_0 & 5.77 GB & 57.3\% & \textcolor{red}{No} \\
+\textbf{SmoothQuant Q4\_K\_M} & \textbf{3.29 GB} & \textbf{75.6\%} & \textcolor{green}{\textbf{Yes}} $\checkmark$ \\
+SmoothQuant Q4\_0 & 3.09 GB & 77.1\% & \textcolor{green}{Yes} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\vspace{0.5cm}
+\begin{center}
+\Large\textbf{75.6\% compression achieved!}
+\end{center}
+\end{frame}
+
+\begin{frame}{Performance Profiling}
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+\textbf{Model} & \textbf{Size} & \textbf{TTFT} & \textbf{Prefill} & \textbf{Decode} \\
+ & (GB) & (ms) & (tok/s) & (tok/s) \\
+\midrule
+SmoothQuant Q4\_0 & 3.09 & 263 & 22.8 & 11.4 \\
+SmoothQuant Q4\_K\_M & 3.29 & 279 & 21.5 & 10.5 \\
+SmoothQuant Q8\_0 & 5.77 & 287 & 20.9 & 7.4 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\vspace{0.3cm}
+\textbf{Metrics:}
+\begin{itemize}
+    \item \textbf{TTFT}: Time to First Token (prompt processing)
+    \item \textbf{Prefill}: Prompt encoding speed
+    \item \textbf{Decode}: Token generation speed
+\end{itemize}
+
+\vspace{0.3cm}
+\textbf{Expected on Raspberry Pi 4:} $\sim$2-3 tokens/second
+\end{frame}
+
+\begin{frame}{Inference Quality}
+\textbf{Sample Outputs (SmoothQuant Q4\_K\_M):}
+
+\vspace{0.3cm}
+\textbf{Prompt:} "The capital of Japan is"
+
+\textbf{Output:} \textit{"The capital of Japan is one of the most expensive cities in the world. Its GDP per capita is over \$86,000, which makes Tokyo the 2nd richest city in the world."}
+
+\vspace{0.5cm}
+\textbf{Prompt:} "Artificial intelligence is"
+
+\textbf{Output:} \textit{"Artificial intelligence is going to become a part of our daily lives in the next decade. This is the belief of the co-founder of Google DeepMind."}
+
+\vspace{0.5cm}
+\begin{center}
+\textcolor{green}{\textbf{$\checkmark$ Coherent, grammatically correct, contextually relevant}}
+\end{center}
+\end{frame}
+
+% ============================================================================
+% SECTION 6: DEMO
+% ============================================================================
+\section{Demo}
+
+\begin{frame}{Live Demo}
+\begin{center}
+\textbf{Running on Raspberry Pi / Colab}
+
+\vspace{0.5cm}
+\begin{lstlisting}[language=bash]
+./llama-completion \
+    -m llama2_smoothquant_fixed_q4_k_m.gguf \
+    -p "Explain machine learning:" \
+    -n 50 --temp 0.7 -t 4
+\end{lstlisting}
+
+\vspace{1cm}
+\Large\textit{[Live demonstration]}
+\end{center}
+\end{frame}
+
+% ============================================================================
+% SECTION 7: CONCLUSION
+% ============================================================================
+\section{Conclusion}
+
+\begin{frame}{Summary}
+\begin{columns}
+\column{0.5\textwidth}
+\textbf{Techniques Implemented:}
+\begin{itemize}
+    \item[$\checkmark$] Structured Pruning (20\%)
+    \item[$\checkmark$] SmoothQuant ($\alpha=0.5$)
+    \item[$\checkmark$] Post-Training Quantization
+    \item[$\checkmark$] Mixed Precision (Q4\_K\_M)
+    \item[$\checkmark$] GGUF Conversion
+    \item[$\checkmark$] Comprehensive Profiling
+\end{itemize}
+
+\column{0.5\textwidth}
+\textbf{Results:}
+\begin{itemize}
+    \item \textbf{Size:} 13.5 GB $\rightarrow$ 3.29 GB
+    \item \textbf{Compression:} 75.6\%
+    \item \textbf{Parameters:} 6.74B $\rightarrow$ 5.83B
+    \item \textbf{Quality:} Coherent text $\checkmark$
+    \item \textbf{Deployment:} Pi-ready $\checkmark$
+\end{itemize}
+\end{columns}
+
+\vspace{0.5cm}
+\begin{center}
+\Large\textbf{LLaMA-2-7B successfully compressed for Raspberry Pi!}
+\end{center}
+\end{frame}
+
+\begin{frame}{Future Work}
+\begin{itemize}
+    \item \textbf{Knowledge Distillation}: Recover quality loss from pruning
+    \item \textbf{Speculative Decoding}: Faster inference with draft models
+    \item \textbf{Attention Pruning}: Prune attention heads in addition to FFN
+    \item \textbf{Hardware Optimization}: Leverage Raspberry Pi GPU
+    \item \textbf{Fine-tuning}: Task-specific adaptation after compression
+\end{itemize}
+\end{frame}
+
+% ============================================================================
+% Q&A
+% ============================================================================
+\begin{frame}
+\begin{center}
+\Huge\textbf{Thank You!}
+
+\vspace{1cm}
+\Large Questions?
+
+\vspace{1cm}
+\normalsize
+\textbf{Project Files:} Google Drive/LLM\_Compression\_Project
+
+\textbf{Recommended Model:} llama2\_smoothquant\_fixed\_q4\_k\_m.gguf
+\end{center}
+\end{frame}
+
+% ============================================================================
+% BACKUP SLIDES
+% ============================================================================
+\appendix
+
+\begin{frame}{Backup: Perplexity Explained}
+\textbf{Perplexity} = How "surprised" the model is by test data
+
+\begin{itemize}
+    \item Lower is better (model predicts well)
+    \item Measures language modeling quality
+\end{itemize}
+
+\vspace{0.5cm}
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+\textbf{Model} & \textbf{Perplexity} \\
+\midrule
+Original LLaMA-2-7B & 8.47 \\
+After 20\% Pruning & 11.40 (+34.5\%) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\vspace{0.3cm}
+\textbf{Interpretation:} Model is slightly worse at prediction, but still generates coherent text.
+\end{frame}
+
+\begin{frame}{Backup: Why Not Unstructured Pruning?}
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+\textbf{Type} & \textbf{Result} & \textbf{Hardware} \\
+\midrule
+Unstructured & Sparse matrices & Needs sparse ops \\
+Structured & Dense matrices & Standard ops $\checkmark$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\vspace{0.5cm}
+\textbf{Raspberry Pi} doesn't have efficient sparse matrix support.
+
+Structured pruning produces smaller but \textbf{dense} matrices that work with standard BLAS operations.
+\end{frame}
+
+\begin{frame}{Backup: GGUF Format}
+\textbf{GGUF} = GPT-Generated Unified Format
+
+\vspace{0.3cm}
+\textbf{Benefits:}
+\begin{itemize}
+    \item \textbf{Self-contained}: Model + tokenizer + config in one file
+    \item \textbf{Memory-mapped}: Fast loading, streaming inference
+    \item \textbf{Optimized}: SIMD instructions (AVX-512, ARM NEON)
+    \item \textbf{Cross-platform}: CPU, GPU, mobile, edge
+\end{itemize}
+
+\vspace{0.3cm}
+\textbf{llama.cpp}: C/C++ inference engine for GGUF models
+\end{frame}
+
+\end{document}
